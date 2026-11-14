@@ -1,5 +1,19 @@
+// {
+// <<<<<<< HEAD
+//     "recommendations": [
+//         "alexcvzz.vscode-sqlite"
+//     ]
+// }
+// =======
+//   "recommendations": ["ms-python.black-formatter"]
+// }
+// >>>>>>> cbb9d0be83f3e315b0a9baa34cb391dfcf1b4203
+
+
+
 {
-    "recommendations": [
-        "alexcvzz.vscode-sqlite"
-    ]
+  "recommendations": [
+    "alexcvzz.vscode-sqlite",
+    "ms-python.black-formatter"
+  ]
 }
