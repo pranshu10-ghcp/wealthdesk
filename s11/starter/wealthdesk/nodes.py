@@ -147,8 +147,22 @@ def _extract_rates(text: str) -> list:
 @traceable(name="sebi_compliance_check")
 def _check_compliance_logic(draft: str) -> tuple:
     """Return (True, 'PASS') or (False, reason) for a draft response."""
-    # TODO 1: implement banned-phrase check + hallucinated-rate check
-    raise NotImplementedError("TODO 1: implement _check_compliance_logic()")
+    # Check A — banned phrases (case-insensitive)
+    lowered = draft.lower()
+    for phrase in SEBI_BANNED_PHRASES:
+        if phrase.lower() in lowered:
+            return False, f"banned phrase: '{phrase}'"
+
+    # Check B — every "X% p.a." claim must exist in the database
+    mentioned_rates = _extract_rates(draft)
+    if mentioned_rates:
+        valid_rates = _load_valid_rates()
+        if valid_rates:   # empty set = DB unreachable → fail open
+            for rate in mentioned_rates:
+                if rate not in valid_rates:
+                    return False, f"hallucinated rate: {rate}% p.a. not in database"
+
+    return True, "PASS"
 
 
 # ---------------------------------------------------------------------------
@@ -174,8 +188,13 @@ def _check_compliance_logic(draft: str) -> tuple:
 
 def check_sebi(state: WealthDeskState) -> dict:
     """Compliance Agent node 1: check the draft for SEBI violations."""
-    # TODO 2: call _check_compliance_logic, return compliance_status
-    raise NotImplementedError("TODO 2: implement check_sebi()")
+    draft          = state.get("response", "")
+    passed, reason = _check_compliance_logic(draft)
+    if not passed:
+        print(f"[WealthDesk] Compliance FAIL: {reason}")
+        return {"compliance_status": f"FAIL: {reason}"}
+    print("[WealthDesk] Compliance PASS")
+    return {"compliance_status": "PASS"}
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +220,34 @@ def check_sebi(state: WealthDeskState) -> dict:
 
 def revise_response(state: WealthDeskState) -> dict:
     """Compliance Agent node 2: rewrite a failing response to remove violations."""
-    # TODO 3: build prompt, call llm, return revised response + REVISED status
-    raise NotImplementedError("TODO 3: implement revise_response()")
+    reason = state.get("compliance_status", "violation").replace("FAIL: ", "")
+    draft  = state.get("response", "")
+
+    prompt = (
+        "You are a BNB (Bharat National Bank) compliance officer. The customer-facing "
+        "response below violates SEBI communication guidelines.\n\n"
+        f"Violation found: {reason}\n\n"
+        "Rewrite the response so it is compliant. Rules:\n"
+        "1. Do NOT use promissory language such as 'guaranteed returns', 'risk-free', "
+        "'assured returns' or similar.\n"
+        "2. Do NOT introduce any new interest rates. If a rate was flagged as not in the "
+        "database, remove it and suggest the customer check current rates with BNB.\n"
+        "3. Keep the helpful, factual content that was correct.\n"
+        "4. Keep it under 150 words.\n"
+        "5. End with a short BNB sign-off.\n\n"
+        f"Original response:\n{draft}\n\n"
+        "Compliant rewrite:"
+    )
+
+    try:
+        result       = llm.invoke([HumanMessage(content=prompt)])
+        revised_text = (result.content or "").strip() or SAFE_COMPLIANCE_RESPONSE
+    except Exception as e:
+        print(f"[WealthDesk] Compliance revise error: {e}")
+        revised_text = SAFE_COMPLIANCE_RESPONSE
+
+    print("[WealthDesk] Compliance: response revised")
+    return {"response": revised_text, "compliance_status": "REVISED"}
 
 
 # ---------------------------------------------------------------------------
@@ -242,8 +287,17 @@ def route_compliance(state: WealthDeskState) -> str:
 
 def create_compliance_agent():
     """Return a compiled Compliance Agent sub-graph (check_sebi → revise/END)."""
-    # TODO 4: build StateGraph, add nodes, add conditional edges, compile()
-    raise NotImplementedError("TODO 4: implement create_compliance_agent()")
+    builder = StateGraph(WealthDeskState)
+    builder.add_node("check_sebi", check_sebi)
+    builder.add_node("revise",     revise_response)
+    builder.add_edge(START, "check_sebi")
+    builder.add_conditional_edges(
+        "check_sebi",
+        route_compliance,
+        {"revise": "revise", END: END},
+    )
+    builder.add_edge("revise", END)
+    return builder.compile()
 
 
 # Module-level instance — built once at import time.
@@ -513,8 +567,20 @@ def call_rates_agent(state: WealthDeskState) -> dict:
 
 def call_compliance_agent(state: WealthDeskState) -> dict:
     """Supervisor node: run the Compliance Agent sub-graph on the specialist's draft."""
-    # TODO 5: invoke _compliance_agent, return response + compliance_status
-    raise NotImplementedError("TODO 5: implement call_compliance_agent()")
+    print("[WealthDesk] Supervisor → Compliance Agent")
+    result = _compliance_agent.invoke({
+        "customer_message":  state["customer_message"],
+        "response":          state.get("response", ""),   # the draft to check
+        "history":           state.get("history", []),
+        "query_type":        state.get("query_type", ""),
+        "retrieved_docs":    state.get("retrieved_docs", []),
+        "specialist":        state.get("specialist", ""),
+        "compliance_status": "",                          # always reset per turn
+    })
+    return {
+        "response":          result["response"],
+        "compliance_status": result.get("compliance_status", "PASS"),
+    }
 
 
 def escalate(state: WealthDeskState) -> dict:

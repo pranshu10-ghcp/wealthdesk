@@ -66,6 +66,10 @@ def query_rates(product_type: str = "all") -> str:
 
     Returns formatted rate information as a plain-text string.
     """
+    # check_same_thread=False: SQLite normally raises ProgrammingError if a connection
+    # is used from a thread other than the one that created it. LangGraph runs tool calls
+    # in a thread-pool executor, so the tool may execute on a different thread than the
+    # one that opened the connection. This flag disables that check.
     conn  = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     lines = []
 
@@ -75,9 +79,7 @@ def query_rates(product_type: str = "all") -> str:
             "FROM loan_products ORDER BY interest_rate"
         ).fetchall()
         for name, rate, min_y, max_y in rows:
-            lines.append(
-                f"{name}: {rate:.1f}% p.a., tenure {min_y}-{max_y} years"
-            )
+            lines.append(f"{name}: {rate:.2f}% p.a., tenure {min_y}-{max_y} years")
 
     if product_type in ("fd", "all"):
         rows = conn.execute(
@@ -86,30 +88,27 @@ def query_rates(product_type: str = "all") -> str:
         ).fetchall()
         for label, rate, senior in rows:
             lines.append(
-                f"FD {label}: {rate:.1f}% p.a. "
-                f"(senior citizens: {rate + senior:.1f}%)"
+                f"FD {label}: {rate:.2f}% p.a. "
+                f"(senior citizens: {rate + senior:.2f}%, extra +{senior:.2f}%)"
             )
 
     conn.close()
     return "\n".join(lines) if lines else "No rate data found."
-
 
 @mcp.tool()
 def query_branch(city: str = "all") -> str:
     """Fetch BNB branch locations from the database.
 
     Args:
-        city: Filter branches by city name. Examples: "Bengaluru", "Mumbai",
-              "Chennai", "Hyderabad", "Delhi". Use "all" for every branch.
+        city: Filter branches by city name. Use "all" for every branch.
 
     Returns branch names, addresses, IFSC codes, and phone numbers.
     """
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)  # see query_rates for why
 
     if city.lower() == "all":
         rows = conn.execute(
-            "SELECT name, city, address, ifsc, phone "
-            "FROM branches ORDER BY city, name"
+            "SELECT name, city, address, ifsc, phone FROM branches ORDER BY city, name"
         ).fetchall()
     else:
         rows = conn.execute(
@@ -117,6 +116,14 @@ def query_branch(city: str = "all") -> str:
             "FROM branches WHERE city LIKE ? ORDER BY name",
             (f"%{city}%",),
         ).fetchall()
+        if not rows:
+            # Neighbourhood names (e.g. "Andheri West", "Koramangala") are stored
+            # in the branch name, not the city column — retry by name.
+            rows = conn.execute(
+                "SELECT name, city, address, ifsc, phone "
+                "FROM branches WHERE name LIKE ? ORDER BY name",
+                (f"%{city}%",),
+            ).fetchall()
 
     conn.close()
 
@@ -131,7 +138,6 @@ def query_branch(city: str = "all") -> str:
             f"  IFSC: {ifsc}  |  Phone: {phone}"
         )
     return "\n\n".join(parts)
-
 
 # ---------------------------------------------------------------------------
 # Entry point

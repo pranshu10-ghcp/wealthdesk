@@ -116,6 +116,7 @@ SEBI_BANNED_PHRASES = [
     "assured profit",
     "assured returns",
     "no risk",
+    "guaranteed",
 ]
 
 SAFE_COMPLIANCE_RESPONSE = (
